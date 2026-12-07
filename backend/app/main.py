@@ -23,7 +23,7 @@ async def lifespan(_: FastAPI):
     # Alembic (`migrations/`) is for changing a live database: do not run `alembic upgrade head` on a database that
     # `create_all` already filled, or it fails with "table already exists".
     database.Base.metadata.create_all(bind=database.engine)
-    if settings.REMINDERS_ENABLED or settings.RETENTION_ENABLED:
+    if settings.REMINDERS_ENABLED or settings.RETENTION_ENABLED or settings.PUSH_ENABLED:
         start_scheduler()
     yield
     stop_scheduler()
@@ -52,7 +52,7 @@ def create_app() -> FastAPI:
         allow_origins=settings.CORS_ORIGINS,
         allow_credentials=False,  # tokens travel in the Authorization header, not cookies
         allow_methods=["*"],
-        allow_headers=["Authorization", "Content-Type"],
+        allow_headers=["Authorization", "Content-Type", "X-UOMi-Passive"],  # the last one: the web build's background polls
         expose_headers=["Retry-After"],
     )
     application.add_middleware(SecurityHeadersMiddleware)

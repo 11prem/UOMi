@@ -8,6 +8,8 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ThemeProvider, useTheme } from '../src/theme/ThemeProvider';
 import { fonts } from '../src/theme/type';
+import { useLivePoll } from '../src/services/livePoll';
+import { usePushLifecycle } from '../src/services/notifications';
 import { queryClient } from '../src/services/queries';
 import { currentServices } from '../src/services/useServices';
 import { refetchOnForeground, useIdleSignOut } from '../src/state/idle';
@@ -53,6 +55,8 @@ function Shell({ fontsReady }: { fontsReady: boolean }) {
   const signedIn = useSession((s) => s.user !== null);
   const segments = useSegments();
   useIdleSignOut();
+  usePushLifecycle(); // keeps this phone registered for push while signed in; opens a tapped notification's screen
+  useLivePoll(); // the 30-second fallback poll of the bell badge and lists; it never keeps an idle sign-in alive
 
   // The tabs, and the Space page, which draws its own TabBar (`space/[id]` with nothing deeper).
   const tabBarShown = segments[0] === '(tabs)' || segments.join('/') === 'space/[id]';

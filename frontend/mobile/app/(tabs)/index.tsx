@@ -28,7 +28,7 @@ export default function Home() {
   const services = useServices();
   const queryClient = useQueryClient();
   const naming = useSpaceDraft((s) => s.step === 'name');
-  const notifications = useQuery({ queryKey: qk.notifications, queryFn: () => services.notifications.list() });
+  const notifications = useQuery({ queryKey: qk.notifications, queryFn: () => services.notifications.list() }); // kept fresh by useLivePoll
   const unread = useQuery({ queryKey: qk.unread, queryFn: () => services.notifications.unreadCount() });
   const spaces = useQuery({ queryKey: qk.spaces, queryFn: () => services.spaces.list() });
   const overall = useQuery({ queryKey: qk.overall, queryFn: () => services.spaces.overall() });

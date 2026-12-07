@@ -84,6 +84,9 @@ export const NotificationTypeSchema = z.enum([
   'space_added',
   'space_deleted',
   'reminder',
+  'share_accepted',
+  'payment_reminder',
+  'owed_reminder',
 ]);
 export type NotificationType = z.infer<typeof NotificationTypeSchema>;
 

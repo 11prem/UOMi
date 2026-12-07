@@ -14,6 +14,7 @@ export type AppErrorCode =
   | 'otp_locked'
   | 'unknown_username'
   | 'session_expired'
+  | 'passive_skipped' // a background poll found the sign-in needing a refresh and left it alone (see `passive` in server/http.ts)
   | 'not_found'
   | 'forbidden'
   | 'validation_error'

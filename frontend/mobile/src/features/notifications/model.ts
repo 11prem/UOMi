@@ -11,10 +11,12 @@ export function targetOf(n: AppNotification): string | null {
   switch (n.type) {
     case 'expense_share':
     case 'share_rejected':
+    case 'share_accepted':
       if (n.refId) return `/expense/${n.refId}`;
       break;
     case 'payment_to_confirm':
     case 'payment_answered':
+    case 'payment_reminder':
       if (n.refId) return `/payment/${n.refId}`;
       break;
     case 'reminder':
@@ -22,7 +24,7 @@ export function targetOf(n: AppNotification): string | null {
     case 'space_deleted':
       return null; // the space is gone
   }
-  return n.spaceId ? `/space/${n.spaceId}` : null; // space_added, or an item that has lost its id
+  return n.spaceId ? `/space/${n.spaceId}` : null; // space_added, owed_reminder (nothing to settle: you are the one owed), or an item that has lost its id
 }
 
 export const ICON: Record<AppNotification['type'], IconName> = {
@@ -33,6 +35,9 @@ export const ICON: Record<AppNotification['type'], IconName> = {
   space_added: 'users',
   space_deleted: 'trash',
   reminder: 'bell',
+  share_accepted: 'check',
+  payment_reminder: 'swap',
+  owed_reminder: 'bell',
 };
 
 /** The line under the message: the space (a deleted one has no page to name, so the card says how it ended). */

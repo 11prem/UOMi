@@ -12,6 +12,19 @@ import type {
   User,
 } from '../domain/types';
 
+/** A read the app makes by itself on a timer. It must not keep an idle sign-in alive, so it is marked `passive`. */
+export type PollOptions = { passive?: boolean };
+
+/** How the server reaches this Android phone (Member 5): a UnifiedPush endpoint and the two keys its messages are encrypted to. */
+export type PushRegistration = { provider: 'unifiedpush'; platform: 'android'; endpoint: string; pubKey: string; auth: string };
+/** Names one registered phone when it is removed. */
+export type PushDeviceRef = { endpoint: string };
+/** Whether this server pushes at all, and what Android needs to register with a distributor. */
+export type PushConfig = {
+  enabled: boolean;
+  unifiedpush: { available: boolean; vapidPublicKey: string | null };
+};
+
 /**
  * The one interface every screen reads and writes through; `server/` implements it over HTTP.
  * Everything is "as the signed-in user": calls other than `auth.*` throw `AppError('session_expired')` when nobody is signed in.
@@ -70,10 +83,17 @@ export interface Services {
     cancel(id: string): Promise<void>;
   };
   notifications: {
-    list(): Promise<AppNotification[]>;
+    /** `passive`: a background poll, not something the person did: it never counts as activity (see livePoll.ts). */
+    list(opts?: PollOptions): Promise<AppNotification[]>;
     markRead(id: string): Promise<void>;
     markAllRead(): Promise<void>;
-    unreadCount(): Promise<number>;
+    unreadCount(opts?: PollOptions): Promise<number>;
+  };
+  /** This phone's push registration (Member 5). `register` is safe to repeat; `unregister` is never an error for an unknown phone. */
+  devices: {
+    config(): Promise<PushConfig>;
+    register(r: PushRegistration): Promise<void>;
+    unregister(ref: PushDeviceRef): Promise<void>;
   };
   transactions: {
     list(f: { kind: 'all' | 'expenses' | 'payments'; spaceId?: string }): Promise<(ActivityRow & { spaceId: string; spaceName: string; currency: Currency })[]>;

@@ -148,6 +148,11 @@ def answer_settlement(
         )
         .values(needs_answer=False, read=True)
     )
+    db.execute(  # the "still waiting" reminders (both people's) have nothing left to say
+        update(Notification)
+        .where(Notification.type == NotificationType.PAYMENT_REMINDER, Notification.ref_id == settlement.id)
+        .values(needs_answer=False, read=True)
+    )
     notification_service.create_notification(
         db,
         user_id=settlement.payer,
@@ -191,10 +196,11 @@ def cancel_settlement(db: Session, user: User, settlement_id: int) -> Settlement
             if now_status == SettlementStatus.CONFIRMED
             else "Only pending payments can be cancelled",
         )
-    # Only this payment's card: an expense card can carry the same number in `ref_id`.
+    # Only this payment's cards: an expense card can carry the same number in `ref_id`.
     db.execute(
         delete(Notification).where(
-            Notification.ref_id == settlement.id, Notification.type == NotificationType.PAYMENT_TO_CONFIRM
+            Notification.ref_id == settlement.id,
+            Notification.type.in_((NotificationType.PAYMENT_TO_CONFIRM, NotificationType.PAYMENT_REMINDER)),
         )
     )
     db.commit()

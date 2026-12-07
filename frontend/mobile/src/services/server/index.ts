@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { CURRENCIES, type Currency, type Expense, type Preferences, type User } from '../../domain/types';
 import { AppError, notOnServer } from '../errors';
-import type { Services } from '../types';
+import type { PollOptions, Services } from '../types';
 import { createHttp, type HttpOptions, type TokenPairDto } from './http';
 import {
   dayString,
@@ -81,11 +81,11 @@ export function createServerServices(opts: ServerOptions): Services {
   });
 
   let me: { user: User; currency: Currency } | null = null;
-  async function loadMe() {
-    const r = await http.request<MeDto>('GET', '/users/me');
+  async function loadMe(opts?: PollOptions) {
+    const r = await http.request<MeDto>('GET', '/users/me', undefined, opts);
     return (me = { user: toUser(r, { email: r.email ?? undefined }), currency: DEFAULT_CURRENCY });
   }
-  const viewer = async () => me ?? (await loadMe());
+  const viewer = async (opts?: PollOptions) => me ?? (await loadMe(opts)); // a poll that has to load the profile first stays passive
   const home = () => http.request<SpaceListDto>('GET', '/spaces');
   const detail = async (path: string, method = 'GET', body?: unknown) => {
     const who = await viewer();
@@ -244,14 +244,34 @@ export function createServerServices(opts: ServerOptions): Services {
     },
 
     notifications: {
-      async list() {
-        const who = (await viewer()).user.username;
-        const r = await http.request<NotificationListDto>('GET', '/notifications?limit=50');
+      async list(opts) {
+        const who = (await viewer(opts)).user.username;
+        const r = await http.request<NotificationListDto>('GET', '/notifications?limit=50', undefined, opts);
         return r.items.map((n) => toNotification(n, who));
       },
       markRead: async (id) => void (await http.request<NotificationDto>('PATCH', `/notifications/${encodeURIComponent(id)}`, { read: true })),
       markAllRead: async () => void (await http.request<{ updated_count: number }>('PATCH', '/notifications/read-all')),
-      unreadCount: async () => (await http.request<{ unread_count: number }>('GET', '/notifications/unread-count')).unread_count,
+      unreadCount: async (opts) => (await http.request<{ unread_count: number }>('GET', '/notifications/unread-count', undefined, opts)).unread_count,
+    },
+
+    // Push registration (Member 5). An older server has none of these routes: `config` then fails and the app does not register.
+    devices: {
+      async config() {
+        const r = await http.request<{ enabled: boolean; unifiedpush: { available: boolean; vapid_public_key: string | null } }>(
+          'GET',
+          '/notifications/push-config',
+        );
+        return { enabled: r.enabled, unifiedpush: { available: r.unifiedpush.available, vapidPublicKey: r.unifiedpush.vapid_public_key } };
+      },
+      register: async (r) =>
+        void (await http.request<void>('PUT', '/users/me/devices', {
+          platform: r.platform,
+          provider: r.provider,
+          endpoint: r.endpoint,
+          pub_key: r.pubKey,
+          auth: r.auth,
+        })),
+      unregister: async (ref) => void (await http.request<void>('DELETE', '/users/me/devices', ref)),
     },
 
     profile: {

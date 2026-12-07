@@ -17,6 +17,9 @@ class NotificationType(str, enum.Enum):
     SPACE_ADDED = "space_added"  # "X added you to <space>"
     SPACE_DELETED = "space_deleted"  # the space is gone, the card stays
     REMINDER = "reminder"  # automatic reminder at day 3, 5, 7 and 10
+    SHARE_ACCEPTED = "share_accepted"  # the creator is told a share was accepted (the tick)
+    PAYMENT_REMINDER = "payment_reminder"  # a recorded payment is still unanswered: sent to the receiver and the payer
+    OWED_REMINDER = "owed_reminder"  # the person owed is told the other person has not paid yet (day 3, 5, 7 and 10)
 
 
 class Notification(Base):
@@ -31,7 +34,7 @@ class Notification(Base):
     # SET NULL, not CASCADE: a "space deleted" card must outlive its space. space_name keeps the name.
     space_id: Mapped[int | None] = mapped_column(ForeignKey("spaces.id", ondelete="SET NULL"))
     space_name: Mapped[str | None] = mapped_column(String(100))
-    ref_id: Mapped[int | None]  # the expense (expense_share, share_rejected) or settlement (payment_*) the card is about
+    ref_id: Mapped[int | None]  # the expense (expense_share, share_*) or settlement (payment_*) the card is about
     needs_answer: Mapped[bool] = mapped_column(Boolean, default=False)  # the card still waits for a tick or cross
     read: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)

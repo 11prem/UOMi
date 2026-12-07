@@ -1,0 +1,22 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.uomipush'
+version = '0.1.0'
+
+android {
+  namespace "expo.modules.uomipush"
+  defaultConfig {
+    versionCode 1
+    versionName '0.1.0'
+  }
+}
+
+dependencies {
+  // The UnifiedPush connector (receives pushes from a distributor app such as ntfy). No Firebase, no Google service:
+  // the embedded-fcm-distributor that the expo-unified-push package adds is deliberately NOT included.
+  implementation 'org.unifiedpush.android:connector:3.0.9'
+  implementation 'androidx.core:core-ktx:1.13.1'
+}

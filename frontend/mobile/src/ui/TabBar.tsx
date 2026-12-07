@@ -39,7 +39,7 @@ export function TabBar({ active, onSelect = (tab) => router.dismissTo(TAB_HREF[t
   const insets = useSafeAreaInsets();
   const narrow = useWindowDimensions().width < 360; // app.css: 12 px labels below 360 wide
   const services = useServices();
-  const unread = useQuery({ queryKey: qk.unread, queryFn: () => services.notifications.unreadCount() }).data ?? 0;
+  const unread = useQuery({ queryKey: qk.unread, queryFn: () => services.notifications.unreadCount() }).data ?? 0; // kept fresh by useLivePoll
 
   return (
     <View

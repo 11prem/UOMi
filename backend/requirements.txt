@@ -17,12 +17,16 @@ PyJWT==2.15.1
 alembic==1.20.1
 APScheduler==3.11.3
 
+# Push notifications (Member 5). Android only = UnifiedPush (Web Push: encrypted messages + VAPID).
+# No Firebase, no Google service. Only imported once PUSH_BACKEND=live (docs/push-notifications.md).
+pywebpush==2.5.0
+
 # PostgreSQL (the default DATABASE_URL is SQLite, which needs nothing extra).
 psycopg[binary]==3.3.9
 
 # Tests
 pytest==9.2.0
-httpx==0.28.1
+httpx==0.28.1  # the tests use it
 
 # --- What the above pull in ---
 annotated-doc==0.0.5
@@ -48,3 +52,21 @@ typing-inspection==0.4.5
 typing_extensions==4.16.0
 tzdata==2026.6
 tzlocal==5.4.5
+
+# --- Pulled in by pywebpush (pinned from a clean install on Python 3.14, Windows) ---
+aiohappyeyeballs==2.7.1
+aiohttp==3.14.5
+aiosignal==1.4.0
+attrs==26.1.0
+cffi==2.1.1
+charset-normalizer==3.5.3
+cryptography==50.0.2
+frozenlist==1.8.0
+http_ece==1.2.1
+multidict==7.2.1
+propcache==0.5.4
+py-vapid==1.9.6
+pycparser==3.12
+requests==2.34.2
+urllib3==2.8.0
+yarl==1.25.1

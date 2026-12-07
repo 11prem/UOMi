@@ -17,7 +17,7 @@ class NotificationOut(BaseModel):
     message: str
     space_id: int | None  # None once the space is deleted: the card stays, space_name keeps the name
     space_name: str | None
-    ref_id: int | None  # the expense (expense_share, share_rejected) or settlement (payment_*) the card is about
+    ref_id: int | None  # the expense (expense_share, share_*) or settlement (payment_*) the card is about
     needs_answer: bool  # the card still waits for a tick or cross
     read: bool
     created_at: datetime
