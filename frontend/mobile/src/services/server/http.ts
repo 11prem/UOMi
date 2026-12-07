@@ -4,6 +4,8 @@ import { defaultTokenStore, type StoredTokens, type TokenStore } from './tokens'
 /** Long enough for a hosted server (Render's free plan) to wake from sleep, which can take most of a minute. */
 export const REQUEST_TIMEOUT_MS = 60_000;
 const IDLE_MARGIN_SECONDS = 30; // sign in again a little before the server would have ended the session
+/** Sent on the app's own background polls (the bell badge). The server still checks the sign-in, but does not count the poll as activity. */
+export const PASSIVE_HEADER = 'X-UOMi-Passive';
 const SIGN_IN_AGAIN = 'Please sign in again';
 const SERVER_DOWN = 'Can’t reach the server — try again when you’re connected';
 
@@ -88,7 +90,7 @@ export function createHttp(o: HttpOptions) {
   const persist = () => (writes = writes.catch(() => {}).then(() => (mem ? store.set(mem) : store.clear())).catch(() => {}));
 
   /** One round trip. Network trouble and the timeout are `network`; a non-2xx reply is a `Failure`. */
-  async function send(method: string, path: string, body?: unknown, token?: string): Promise<unknown> {
+  async function send(method: string, path: string, body?: unknown, token?: string, passive?: boolean): Promise<unknown> {
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(), REQUEST_TIMEOUT_MS);
     let status: number;
@@ -97,6 +99,7 @@ export function createHttp(o: HttpOptions) {
       const headers: Record<string, string> = { Accept: 'application/json' };
       if (body !== undefined) headers['Content-Type'] = 'application/json';
       if (token) headers.Authorization = `Bearer ${token}`;
+      if (passive) headers[PASSIVE_HEADER] = '1'; // tells the server this poll is not the person doing something
       const res = await doFetch(baseUrl + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: abort.signal });
       status = res.status;
       text = await res.text();
@@ -172,18 +175,27 @@ export function createHttp(o: HttpOptions) {
   }
 
   return {
-    /** An authenticated call. `token_expired` refreshes and retries once; the 401 family ends the session. */
-    async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+    /**
+     * An authenticated call. `token_expired` refreshes and retries once; the 401 family ends the session.
+     *
+     * `passive` is for a poll the app makes by itself, not for something the person did. It does not count as activity
+     * (the idle timer and the saved "last request" time stay as they were), the server is told so, and it never renews
+     * an expired sign-in (that renewal is activity too): it fails with `passive_skipped` and waits for the person's next
+     * real request to renew it. A session the server has ended is still ended: an idle phone is signed out by its next poll.
+     */
+    async request<T>(method: string, path: string, body?: unknown, opts?: { passive?: boolean }): Promise<T> {
+      const passive = opts?.passive === true;
       let t = await tokens();
       const gen = generation;
       for (let attempt = 0; ; attempt++) {
         if (!t) throw new AppError('session_expired', SIGN_IN_AGAIN);
         try {
-          const out = await send(method, path, body, t.access);
-          await recordActivity();
+          const out = await send(method, path, body, t.access, passive);
+          if (!passive) await recordActivity();
           return out as T;
         } catch (e) {
           if (!(e instanceof Failure)) throw e;
+          if (e.code === 'token_expired' && passive) throw new AppError('passive_skipped', 'A background refresh was skipped');
           if (e.code === 'token_expired' && attempt === 0) {
             // Another request may have refreshed while this one was in flight; then there is nothing to refresh.
             if (!mem || mem.access === t.access) await refresh();

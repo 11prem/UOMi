@@ -32,3 +32,31 @@ class Reminder(Base):
         default=utcnow,
         nullable=False,
     )
+
+
+class SettlementReminder(Base):
+    """A reminder already sent for a recorded payment nobody has answered yet, so it never fires twice."""
+
+    __tablename__ = "settlement_reminders"
+    __table_args__ = (
+        UniqueConstraint(
+            "settlement_id",
+            "reminder_day",
+            name="uq_settlement_reminders_settlement_day",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+
+    settlement_id: Mapped[int] = mapped_column(
+        ForeignKey("settlements.id", ondelete="CASCADE"),
+        index=True,
+    )
+
+    reminder_day: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    sent_at: Mapped[datetime] = mapped_column(
+        UTCDateTime,
+        default=utcnow,
+        nullable=False,
+    )

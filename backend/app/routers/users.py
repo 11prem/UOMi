@@ -2,16 +2,17 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.database import get_db
 from app.dependencies import get_current_user
 from app.models.user import User
+from app.schemas.device import DeviceIn, DeviceRemove
 from app.schemas.export import AccountExport
 from app.schemas.user import ExportRequest, UserMe, UserSearchResult, UserUpdate
-from app.services import auth_service, export_service, user_service
+from app.services import auth_service, device_service, export_service, user_service
 from app.utils.rate_limit import HOUR, MINUTE, enforce, search_ip_limit
 
 router = APIRouter(prefix="/users", tags=["users"])
@@ -45,6 +46,24 @@ def export_me(
 def update_me(data: UserUpdate, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)) -> User:
     """Profile, Edit: the name."""
     return user_service.update_me(db, current_user, data)
+
+
+@router.put("/me/devices", status_code=status.HTTP_204_NO_CONTENT)
+def register_device(data: DeviceIn, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)) -> Response:
+    """Save this phone for push notifications (a UnifiedPush endpoint and its keys). Call it on every launch; calling it
+    again only refreshes the phone. It stays registered after an idle sign-out, so pushes still arrive; sign out on purpose
+    with `DELETE`."""
+    enforce(f"devices:user:{current_user.username}", 60, MINUTE)
+    device_service.register_device(db, current_user, data)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.delete("/me/devices", status_code=status.HTTP_204_NO_CONTENT)
+def remove_device(data: DeviceRemove, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)) -> Response:
+    """Forget this phone (sign-out, or the notifications switch turned off). Always 204, even for a phone the server never had."""
+    enforce(f"devices:user:{current_user.username}", 60, MINUTE)
+    device_service.remove_device(db, current_user, endpoint=data.endpoint)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get("/search", response_model=list[UserSearchResult], dependencies=[Depends(search_ip_limit)])

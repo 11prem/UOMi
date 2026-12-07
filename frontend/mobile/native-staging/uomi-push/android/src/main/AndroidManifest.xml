@@ -1,0 +1,14 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- Android 13 and later ask for this at run time (the app does, in src/services/notifications/nativePush.ts). -->
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+  <application>
+    <!-- The UnifiedPush connector starts this service when the distributor has something for UOMi, even if the app is
+         closed. It shows the notification by itself: nothing here needs the JavaScript side to be running. -->
+    <service android:name="expo.modules.uomipush.UomiPushService" android:exported="false">
+      <intent-filter>
+        <action android:name="org.unifiedpush.android.connector.PUSH_EVENT" />
+      </intent-filter>
+    </service>
+  </application>
+</manifest>

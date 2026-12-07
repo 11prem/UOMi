@@ -6,7 +6,9 @@ What goes, and when (all times are counted back from now):
   - sessions          the columns of a session that ended for good (its absolute end passed) more than a day ago are cleared;
   - lockouts          the failed sign-in count of a person whose window has run out is cleared;
   - password resets   the code and token columns of a reset that ran out more than a day ago are cleared;
-  - notifications     older than NOTIFICATION_RETENTION_DAYS and not still asking a question.
+  - notifications     older than NOTIFICATION_RETENTION_DAYS and not still asking a question;
+  - devices           push registrations not seen for DEVICE_RETENTION_DAYS, and ones whose address the push service
+                      declared dead more than a day ago (their queued pushes go with them).
 
 Nothing is cleaned sooner than a day after it stops mattering.
 """
@@ -14,11 +16,12 @@ Nothing is cleaned sooner than a day after it stops mattering.
 import logging
 from datetime import datetime, timedelta
 
-from sqlalchemy import delete, or_, update
+from sqlalchemy import and_, delete, or_, update
 from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.database import SessionLocal, utcnow
+from app.models.device_registration import DeviceRegistration
 from app.models.notification import Notification
 from app.models.user import STATUS_PENDING, User
 
@@ -65,6 +68,12 @@ def purge_expired(db: Session, now: datetime | None = None) -> dict[str, int]:
         "notifications": delete(Notification).where(
             Notification.created_at <= now - timedelta(days=settings.NOTIFICATION_RETENTION_DAYS),
             Notification.needs_answer.is_(False),
+        ),
+        "devices": delete(DeviceRegistration).where(
+            or_(
+                DeviceRegistration.last_seen_at <= now - timedelta(days=settings.DEVICE_RETENTION_DAYS),
+                and_(DeviceRegistration.is_active.is_(False), DeviceRegistration.updated_at <= now - GRACE),
+            )
         ),
     }
     removed = {}

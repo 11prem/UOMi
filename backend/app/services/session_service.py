@@ -118,12 +118,16 @@ def create_session(db: Session, user: User) -> TokenPair:
     return _token_pair(user.session_id, user.username, refresh_token)
 
 
-def authenticate_session(db: Session, username: str, session_id: str) -> User:
+def authenticate_session(db: Session, username: str, session_id: str, *, touch: bool = True) -> User:
     """Called on every authenticated request: finds the person and runs the inactivity timer.
 
     Raises 401 `session_expired` if the person or the session is gone, was replaced by a sign-in elsewhere, was idle for
     too long, or is past its absolute limit (and ends it). Otherwise moves `last_activity_at` forward, writing to the
     database at most once per SESSION_TOUCH_INTERVAL_SECONDS.
+
+    `touch=False` is for a background poll the app makes by itself (the bell badge): it is checked exactly like any other
+    request, so an idle session is still ended, but it does not count as the person being active, so polling never keeps a
+    session alive. See dependencies.PASSIVE_HEADER.
     """
     now = utcnow()
     user = db.scalar(select(User).where(User.username == username))
@@ -133,7 +137,7 @@ def authenticate_session(db: Session, username: str, session_id: str) -> User:
     if reason is not None:
         end_session(db, session_id)
         raise _session_ended(reason)
-    if (now - user.last_activity_at).total_seconds() >= settings.SESSION_TOUCH_INTERVAL_SECONDS:
+    if touch and (now - user.last_activity_at).total_seconds() >= settings.SESSION_TOUCH_INTERVAL_SECONDS:
         user.last_activity_at = now
         db.commit()
     return user

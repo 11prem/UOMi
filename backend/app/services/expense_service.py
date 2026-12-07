@@ -126,7 +126,7 @@ def update_expense(db: Session, user: User, expense_id: int, data: ExpenseWrite)
     paid_by, rows = _prepare(db, space, data)  # everything is checked before anything changes
 
     _clear_answers(db, expense.id)
-    # The old question cards go; what people said ("share_rejected") stays in the creator's history.
+    # The old question cards go; what people said ("share_rejected", "share_accepted") stays in the creator's history.
     _clear_cards(db, expense.id, (NotificationType.EXPENSE_SHARE,))
     expense.description = data.description
     expense.amount_minor = data.amount_minor
@@ -146,7 +146,11 @@ def delete_expense(db: Session, user: User, expense_id: int) -> None:
     if expense.created_by != user.id:
         raise forbidden("not_creator", "Only the person who added this expense can delete it")
     _clear_answers(db, expense.id)
-    _clear_cards(db, expense.id, (NotificationType.EXPENSE_SHARE, NotificationType.SHARE_REJECTED))
+    _clear_cards(
+        db,
+        expense.id,
+        (NotificationType.EXPENSE_SHARE, NotificationType.SHARE_REJECTED, NotificationType.SHARE_ACCEPTED),
+    )
     db.delete(expense)
     db.commit()
 
@@ -198,19 +202,20 @@ def answer_share(db: Session, user: User, expense_id: int, verdict: ShareStatus)
         )
         .values(needs_answer=False, read=True)
     )
-    if verdict == ShareStatus.REJECTED:
-        create_notification(
-            db,
-            user_id=expense.created_by,
-            type=NotificationType.SHARE_REJECTED,
-            message=(
-                f"{first_name(db, user.id)} rejected their "
-                f"{format_money(share.amount_minor, space.currency)} share of ‘{expense.description}’"
-            ),
-            space_id=space.id,
-            space_name=space.name,
-            ref_id=expense.id,
-        )
+    # The creator is told either way: the cross (a dispute) and the tick (agreed).
+    accepted = verdict == ShareStatus.ACCEPTED
+    create_notification(
+        db,
+        user_id=expense.created_by,
+        type=NotificationType.SHARE_ACCEPTED if accepted else NotificationType.SHARE_REJECTED,
+        message=(
+            f"{first_name(db, user.id)} {'accepted' if accepted else 'rejected'} their "
+            f"{format_money(share.amount_minor, space.currency)} share of ‘{expense.description}’"
+        ),
+        space_id=space.id,
+        space_name=space.name,
+        ref_id=expense.id,
+    )
     db.commit()
     return _detail(db, expense, space)
 

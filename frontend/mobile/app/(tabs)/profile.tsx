@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { router } from 'expo-router';
 import { SettingsSection } from '../../src/features/profile/SettingsSection';
 import { SectionHeading } from '../../src/features/space/SectionHeading';
+import { pushManager } from '../../src/services/notifications';
 import { qk } from '../../src/services/queries';
 import { useServices } from '../../src/services/useServices';
 import { useSession } from '../../src/state/session';
@@ -29,6 +30,7 @@ export default function Profile() {
 
   async function logout() {
     if (!(await confirm({ title: 'Log out of UOMi?', ok: 'Log out', danger: true }))) return;
+    await pushManager.unregister().catch(() => {}); // first, while the sign-in still works: no more pushes to a phone that logged out
     await services.auth.signOut().catch(() => {}); // signed out here even if a server can't be told
     useSession.getState().signedOut(); // lands on Welcome
   }

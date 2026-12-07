@@ -121,6 +121,24 @@ class Settings(BaseSettings):
     NOTIFICATION_RETENTION_DAYS: int = Field(default=180, ge=1)  # a card older than this is deleted, unless it still asks something
     EXPORT_MAX_PER_USER_PER_HOUR: int = Field(default=5, ge=1)  # "export my data" is a heavy read
 
+    # --- Push notifications (Member 5) ---
+    # Every card also becomes a push to the person's registered Android phones, through UnifiedPush.
+    # Off by default, so a server that has no keys yet behaves exactly as before. A registration is still accepted while off.
+    # The worker sends outside the request that made the card, so a slow or down push service never slows or fails the API.
+    PUSH_ENABLED: bool = False
+    PUSH_BACKEND: Literal["console", "live"] = "console"  # "console" only logs each push (development); "live" really sends
+    PUSH_SHOW_DETAILS: bool = True  # false: the lock screen says only "You have a new notification" (no names or amounts)
+    PUSH_POLL_SECONDS: int = Field(default=5, ge=1)  # how often the worker looks for pushes that are due
+    PUSH_MAX_ATTEMPTS: int = Field(default=5, ge=1)  # tries before a push is given up on
+    PUSH_MAX_DEVICES_PER_USER: int = Field(default=10, ge=1)  # the phones seen longest ago are dropped beyond this
+    DEVICE_RETENTION_DAYS: int = Field(default=60, ge=1)  # a phone not seen for this long is forgotten
+    # A UnifiedPush endpoint is a URL the SERVER calls. By default only public https addresses are accepted, so nobody can
+    # point the server at an internal address. Allow private ones (a self-hosted ntfy on your own network) only on purpose.
+    PUSH_ALLOW_PRIVATE_ENDPOINTS: bool = False
+    # Android (UnifiedPush / Web Push). The private key is a secret: generate it once and keep it in the environment.
+    VAPID_PRIVATE_KEY: str = ""  # base64url private key, see docs/push-notifications.md for the one-line generator
+    VAPID_SUBJECT: str = ""  # who runs this server, as mailto:you@example.com or an https:// address
+
     @field_validator("CORS_ORIGINS", mode="before")
     @classmethod
     def split_origins(cls, value):
@@ -157,6 +175,10 @@ class Settings(BaseSettings):
     def is_production(self) -> bool:
         return self.ENVIRONMENT == "production"
 
+    @property
+    def vapid_configured(self) -> bool:
+        return bool(self.VAPID_PRIVATE_KEY and self.VAPID_SUBJECT)
+
     def production_problems(self) -> list[str]:
         """Everything that makes these settings unsafe for a public API, as sentences for a person."""
         problems: list[str] = []
@@ -173,6 +195,16 @@ class Settings(BaseSettings):
             problems.append("EMAIL_BACKEND is 'smtp' but SMTP_HOST or SMTP_FROM is not set.")
         if self.OTP_FIXED_CODE:
             problems.append("OTP_FIXED_CODE is set: every code would be the same one. Remove it (it is for development only).")
+        if self.PUSH_ENABLED:
+            if self.PUSH_BACKEND == "console":
+                problems.append(
+                    "PUSH_ENABLED is true but PUSH_BACKEND is 'console', which only logs each push (with the card's text). "
+                    "Set PUSH_BACKEND=live, or PUSH_ENABLED=false."
+                )
+            elif not self.vapid_configured:
+                problems.append("PUSH_BACKEND is 'live' but there is no VAPID key: set VAPID_PRIVATE_KEY and VAPID_SUBJECT.")
+            if self.PUSH_ALLOW_PRIVATE_ENDPOINTS:
+                problems.append("PUSH_ALLOW_PRIVATE_ENDPOINTS is true: the server could be pointed at internal addresses.")
         weakness = _key_weakness(self.SECRET_KEY)
         if weakness:
             problems.append(f"SECRET_KEY {weakness}. Generate one: python -c \"import secrets; print(secrets.token_hex(32))\"")

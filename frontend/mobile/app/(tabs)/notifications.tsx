@@ -24,7 +24,7 @@ export default function Notifications() {
   const { colors, type, space, radius } = useTheme();
   const services = useServices();
   const queryClient = useQueryClient();
-  const list = useQuery({ queryKey: qk.notifications, queryFn: () => services.notifications.list() });
+  const list = useQuery({ queryKey: qk.notifications, queryFn: () => services.notifications.list() }); // kept fresh by useLivePoll
 
   // Invalidate (never write the cache by hand): the badge, Home's card and this list all read the same keys.
   const refresh = () => queryClient.invalidateQueries({ queryKey: qk.notifications });

@@ -4,6 +4,7 @@ import { makeProfile, makeDebug, type FakeDebug } from './account';
 import { makeAuth, makeUsers } from './auth';
 import { createContext, type DemoOptions } from './context';
 import type { Storage } from './db';
+import { makeDevices } from './devices';
 import { makeExpenses } from './expenses';
 import { makeNotifications, makeTransactions } from './feed';
 import { makeSettlements } from './settlements';
@@ -29,6 +30,7 @@ export function createFakeServices(storage: Storage = AsyncStorage, opts: DemoOp
     expenses: makeExpenses(c),
     settlements: makeSettlements(c),
     notifications: makeNotifications(c),
+    devices: makeDevices(),
     transactions: makeTransactions(c),
     profile: makeProfile(c),
     debug: makeDebug(c),

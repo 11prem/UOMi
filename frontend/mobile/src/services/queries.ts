@@ -9,6 +9,9 @@ export const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: false, staleTime: 30_000 }, mutations: { retry: false } },
 });
 
+/** How often the bell badge and the notification lists re-check while the app is open (livePoll.ts; paused in the background). */
+export const LIVE_REFRESH_MS = 30_000;
+
 type TxFilter = Parameters<Services['transactions']['list']>[0];
 
 /** Query keys. Invalidate a prefix (`qk.spaces`, `['notifications']`) after a write that changes it. */
