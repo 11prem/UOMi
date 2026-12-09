@@ -14,7 +14,11 @@ row, so a person has one open reset: asking again replaces its code (but not a r
   POST /auth/forgot       a username -> a code is emailed to ITS address, and the masked email comes back. The reply is
                           the same for a username that does not exist.
   POST /auth/verify-otp   reset id + right code -> reset token, valid RESET_SESSION_TIMEOUT_MINUTES.
-  POST /auth/reset        reset token + new password -> password changed, token used up, the session ended.
+  POST /auth/reset        reset token + new password -> password changed, token used up, the session ended, and a
+                          "your password was changed" email is sent.
+
+Email: sign-up codes are sent BEFORE the reply (a provider refusal is `email_not_sent`, 503). Forgot-password codes are
+sent after the reply, so the reply cannot tell a stranger whether the username has an account.
 
 The rules for the codes themselves (lifetime, wrong guesses, the lock, resend) are in otp_service.py.
 """
@@ -24,7 +28,7 @@ import math
 from datetime import timedelta
 
 from fastapi import BackgroundTasks, HTTPException
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -138,8 +142,18 @@ def start_signup(db: Session, data: RegisterRequest, background_tasks: Backgroun
     except IntegrityError:  # someone else took the username, email or phone a moment ago
         db.rollback()
         raise api_error(409, "already_registered", "That username, email or phone is already registered.") from None
-    # After the reply has gone out: a real mail server takes hundreds of milliseconds.
-    background_tasks.add_task(otp_service.send_code_email, data.email, code)
+    # Sent before the reply, so "code sent" is only said when the provider accepted the email. If it did not, the
+    # pending sign-up is removed (nothing half-made is left holding the username) and the app shows `email_not_sent`.
+    try:
+        otp_service.deliver_code_email(data.email, code, otp_service.SIGNUP_PURPOSE, data.name)
+    except HTTPException:
+        db.execute(
+            delete(User)
+            .where(User.signup_pending_id == pending_id, User.status == STATUS_PENDING)
+            .execution_options(synchronize_session=False)
+        )
+        db.commit()
+        raise
     return SignupStarted(
         pending_id=pending_id,
         masked_email=mask_email(data.email),
@@ -198,8 +212,13 @@ def resend_code(db: Session, ref: str, background_tasks: BackgroundTasks) -> Res
             raise otp_service.not_found_error()
         if _signup_over(user, now):
             raise otp_service.request_expired_error()
-        code = otp_service.renew_code(db, otp_service.SIGNUP, user, now, ref)
-        background_tasks.add_task(otp_service.send_code_email, user.email, code)
+        user_id, email, name = user.id, user.email, user.name
+        renewed = otp_service.renew_code(db, otp_service.SIGNUP, user, now, ref)
+        try:
+            otp_service.deliver_code_email(email, renewed.code, otp_service.SIGNUP_PURPOSE, name)
+        except HTTPException:
+            otp_service.restore_code(db, otp_service.SIGNUP, user_id, renewed)  # the code they already have still works
+            raise
         return out
 
     user_id = otp_service.read_reset_id(ref)
@@ -216,8 +235,10 @@ def resend_code(db: Session, ref: str, background_tasks: BackgroundTasks) -> Res
         raise otp_service.request_expired_error()
     if otp_service.flow_end(user.reset_code_expires_at) <= now:
         raise otp_service.request_expired_error()
-    code = otp_service.renew_code(db, otp_service.RESET, user, now, ref)
-    background_tasks.add_task(otp_service.send_code_email, user.email, code)
+    email, name = user.email, user.name
+    renewed = otp_service.renew_code(db, otp_service.RESET, user, now, ref)
+    # In the background, like the first reset email: a failure here must look the same as a made-up username.
+    background_tasks.add_task(otp_service.send_code_email, email, renewed.code, otp_service.RESET_PURPOSE, name)
     return out
 
 
@@ -365,7 +386,7 @@ def request_password_reset(db: Session, username: str, background_tasks: Backgro
         masked = otp_service.fake_masked_email(db, username)
     else:
         code = security.generate_otp()
-        email = user.email
+        email, name = user.email, user.name
         # Only the code is replaced: a reset session that is already open (its token) is left alone, so a stranger asking
         # again cannot end the one you are typing the new password into.
         db.execute(
@@ -385,7 +406,7 @@ def request_password_reset(db: Session, username: str, background_tasks: Backgro
         masked = mask_email(email)
         # Sent AFTER the reply, never inline: an inline send would make the reply slower for real usernames, which
         # tells an attacker who has an account.
-        background_tasks.add_task(otp_service.send_code_email, email, code)
+        background_tasks.add_task(otp_service.send_code_email, email, code, otp_service.RESET_PURPOSE, name)
 
     return ForgotResponse(
         reset_id=reset_id,
@@ -442,7 +463,9 @@ def verify_reset_otp(db: Session, reset_id: str, code: str) -> VerifyOTPResponse
     )
 
 
-def reset_password(db: Session, reset_token: str, new_password: str) -> str:
+def reset_password(
+    db: Session, reset_token: str, new_password: str, background_tasks: BackgroundTasks | None = None
+) -> str:
     """Forgot Password, step c: the reset token works once, within the reset session timeout. Returns the username.
 
     The token is used up with one conditional UPDATE (`... WHERE reset_used_at IS NULL`), not a read
@@ -460,7 +483,7 @@ def reset_password(db: Session, reset_token: str, new_password: str) -> str:
         or user.reset_token_expires_at <= now
     ):
         raise expired
-    user_id, username = user.id, user.username
+    user_id, username, email, name = user.id, user.username, user.email, user.name
     new_hash = security.hash_password(new_password)  # slow: before the token is used up
 
     claimed = db.execute(
@@ -489,4 +512,6 @@ def reset_password(db: Session, reset_token: str, new_password: str) -> str:
     session_service.end_all_sessions(db, user_id, commit=False)  # sign out everywhere
     _clear_lockout(db, user_id)  # lift any lockout
     db.commit()
+    if background_tasks is not None and email:
+        background_tasks.add_task(otp_service.send_password_changed_email, email, name)
     return username

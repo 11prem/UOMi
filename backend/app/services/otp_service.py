@@ -33,7 +33,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.models.user import STATUS_ACTIVE, User
-from app.services import email_service
+from app.services import email_service, email_templates
 from app.utils import security
 from app.utils.errors import api_error
 from app.utils.rate_limit import HOUR, limiter
@@ -144,16 +144,65 @@ def too_many_requests_error(seconds: float):
 # --- sending ------------------------------------------------------------------------------------------
 
 
-def send_code_email(email: str, code: str) -> None:
-    """Runs after the reply has gone out. A failure is logged, never raised: it cannot change the reply."""
+SIGNUP_PURPOSE = "signup"
+RESET_PURPOSE = "reset"
+
+
+def _code_message(purpose: str, name: str | None, code: str) -> email_templates.Email:
+    if purpose == SIGNUP_PURPOSE:
+        return email_templates.signup_code(name, code)
+    if purpose == RESET_PURPOSE:
+        return email_templates.reset_code(name, code)
+    raise ValueError(f"unknown code purpose {purpose!r}")
+
+
+def email_not_sent_error():
+    return api_error(
+        503,
+        "email_not_sent",
+        "We couldn't send the code email right now. Please try again in a moment.",
+        headers={"Retry-After": str(settings.OTP_RESEND_COOLDOWN_SECONDS)},
+        retry_after_seconds=settings.OTP_RESEND_COOLDOWN_SECONDS,
+    )
+
+
+def deliver_code_email(email: str, code: str, purpose: str, name: str | None = None) -> None:
+    """Send the code NOW and raise `email_not_sent` (503) if the provider did not accept it.
+
+    For sign-up, whose reply may say whether the email went out (the person typed the address themselves).
+    """
+    message = _code_message(purpose, name, code)
     try:
-        email_service.send_email(
-            email,
-            "Your UOMi code",
-            f"Your UOMi code is {code}. It expires in {settings.OTP_TTL_MINUTES} minutes. Do not share it with anyone.",
-        )
+        email_service.send_email(email, message.subject, message.text, message.html)
+    except email_service.EmailDeliveryError as failure:
+        logger.error("The %s code email was not sent (%s)", purpose, failure.reason)
+        raise email_not_sent_error() from None
+
+
+def send_code_email(email: str, code: str, purpose: str = SIGNUP_PURPOSE, name: str | None = None) -> None:
+    """Runs after the reply has gone out (forgot password). A failure is logged, never raised: it cannot change the reply.
+
+    Forgot password keeps sending in the background on purpose: an inline send, or an error when it fails, would make the
+    reply differ for usernames that have an account, which tells a stranger who has one.
+    """
+    message = _code_message(purpose, name, code)
+    try:
+        email_service.send_email(email, message.subject, message.text, message.html)
+    except email_service.EmailDeliveryError as failure:
+        logger.error("The %s code email was not sent (%s)", purpose, failure.reason)
     except Exception:
         logger.exception("Could not send the one-time code email")
+
+
+def send_password_changed_email(email: str, name: str | None) -> None:
+    """The "your password was changed" notice, after the reply. Never raises."""
+    message = email_templates.password_changed(name)
+    try:
+        email_service.send_email(email, message.subject, message.text, message.html)
+    except email_service.EmailDeliveryError as failure:
+        logger.error("The password-changed email was not sent (%s)", failure.reason)
+    except Exception:
+        logger.exception("Could not send the password-changed email")
 
 
 FAKE_LOCAL_LENGTHS = range(5, 11)  # a made-up local part is this many characters, like the names real people use
@@ -310,14 +359,43 @@ def check_made_up_code(ref: str) -> None:
 # --- resending ----------------------------------------------------------------------------------------
 
 
-def renew_code(db: Session, channel: Channel, user: User, now: datetime, ref: str) -> str:
-    """The "Resend code" link: a fresh code for the same request. Returns it; the caller emails it.
+@dataclass(frozen=True)
+class Renewed:
+    """A fresh code, and what it replaced (so `restore_code` can put the old one back if the email is not sent)."""
+
+    code: str
+    new_hash: str
+    old_hash: str | None
+    old_attempts: int
+    old_expires_at: datetime | None
+
+
+def restore_code(db: Session, channel: Channel, user_id: int, renewed: Renewed) -> None:
+    """Undo a renewal whose email was not sent, so the code the person already has keeps working."""
+    db.execute(
+        update(User)
+        .where(User.id == user_id, getattr(User, channel.code_hash) == renewed.new_hash)  # unless something replaced it since
+        .values(
+            {
+                channel.code_hash: renewed.old_hash,
+                channel.attempts: renewed.old_attempts,
+                channel.expires_at: renewed.old_expires_at,
+            }
+        )
+        .execution_options(synchronize_session=False)
+    )
+    db.commit()
+
+
+def renew_code(db: Session, channel: Channel, user: User, now: datetime, ref: str) -> Renewed:
+    """The "Resend code" link: a fresh code for the same request. Returns it (and what it replaced); the caller emails it.
 
     Refused while locked (so the lock cannot be skipped by asking again), inside the cooldown, and after
     OTP_MAX_SENDS_PER_REQUEST emails. The new code starts from zero wrong guesses.
     """
     user_id, email = user.id, user.email
     old_expires = getattr(user, channel.expires_at)
+    old_hash = getattr(user, channel.code_hash)
     used = getattr(user, channel.attempts)
     if is_locked(used, old_expires, now):
         raise locked_error((old_expires - now).total_seconds())
@@ -331,12 +409,13 @@ def renew_code(db: Session, channel: Channel, user: User, now: datetime, ref: st
     enforce_daily_code_cap()
 
     code = security.generate_otp()
+    new_hash = security.hash_otp(email, code)
     claimed = db.execute(
         update(User)
         .where(User.id == user_id, getattr(User, channel.expires_at) == old_expires)  # a parallel resend that won leaves 0 rows
         .values(
             {
-                channel.code_hash: security.hash_otp(email, code),
+                channel.code_hash: new_hash,
                 channel.attempts: 0,
                 channel.expires_at: now + timedelta(minutes=settings.OTP_TTL_MINUTES),
             }
@@ -346,7 +425,7 @@ def renew_code(db: Session, channel: Channel, user: User, now: datetime, ref: st
     db.commit()
     if claimed.rowcount != 1:
         raise resend_too_soon_error(settings.OTP_RESEND_COOLDOWN_SECONDS)
-    return code
+    return Renewed(code=code, new_hash=new_hash, old_hash=old_hash, old_attempts=used, old_expires_at=old_expires)
 
 
 def check_made_up_resend(ref: str) -> None:
