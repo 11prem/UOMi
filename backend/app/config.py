@@ -101,8 +101,13 @@ class Settings(BaseSettings):
     DEFAULT_CURRENCY: str = "INR"
 
     # --- Email ---
-    # "console" writes the message to the server log (development). "smtp" sends it through the server below.
-    EMAIL_BACKEND: str = "console"
+    # "console" writes the message to the server log (development). "brevo" sends it through the Brevo HTTPS API
+    # (BREVO_* below, recommended). "smtp" sends it through the SMTP server below.
+    EMAIL_BACKEND: Literal["console", "smtp", "brevo"] = "console"
+    BREVO_API_KEY: str = ""  # Brevo > SMTP & API > API keys. A secret: keep it in .env only, never in git
+    BREVO_FROM: str = ""  # a sender verified in Brevo: "no-reply@example.com" or "UOMi <no-reply@example.com>"
+    BREVO_API_URL: str = "https://api.brevo.com/v3/smtp/email"
+    BREVO_TIMEOUT_SECONDS: float = Field(default=10, gt=0, le=60)
     SMTP_HOST: str = ""
     SMTP_PORT: int = 587
     SMTP_USER: str = ""
@@ -142,6 +147,24 @@ class Settings(BaseSettings):
             raise ValueError(f"OTP_HMAC_KEY must be at least {MIN_KEY_LENGTH} characters, or empty")
         return value
 
+    @field_validator("BREVO_API_URL")
+    @classmethod
+    def check_brevo_url(cls, value: str) -> str:
+        if not value.startswith("https://"):
+            raise ValueError("BREVO_API_URL must be an https:// address")
+        return value
+
+    @model_validator(mode="after")
+    def check_brevo_settings(self) -> "Settings":
+        # Checked in every environment: with EMAIL_BACKEND=brevo and no key, every code request would fail.
+        if self.EMAIL_BACKEND == "brevo":
+            missing = [name for name in ("BREVO_API_KEY", "BREVO_FROM") if not getattr(self, name).strip()]
+            if missing:
+                raise ValueError(f"EMAIL_BACKEND is 'brevo' but {' and '.join(missing)} is not set")
+            if "@" not in self.BREVO_FROM:
+                raise ValueError("BREVO_FROM must contain an email address, e.g. 'UOMi <no-reply@example.com>'")
+        return self
+
     @model_validator(mode="after")
     def apply_environment_rules(self) -> "Settings":
         if self.ENVIRONMENT != "test" and self.BCRYPT_ROUNDS < MIN_BCRYPT_ROUNDS:
@@ -165,11 +188,9 @@ class Settings(BaseSettings):
         if self.EMAIL_BACKEND == "console":
             problems.append(
                 "EMAIL_BACKEND is 'console', which writes every one-time code to the server log. "
-                "Set EMAIL_BACKEND=smtp and the SMTP_* settings."
+                "Set EMAIL_BACKEND=brevo and the BREVO_* settings (or EMAIL_BACKEND=smtp and the SMTP_* settings)."
             )
-        elif self.EMAIL_BACKEND != "smtp":
-            problems.append(f"EMAIL_BACKEND is {self.EMAIL_BACKEND!r}: it must be 'smtp' (or 'console' in development).")
-        elif not (self.SMTP_HOST and self.SMTP_FROM):
+        elif self.EMAIL_BACKEND == "smtp" and not (self.SMTP_HOST and self.SMTP_FROM):
             problems.append("EMAIL_BACKEND is 'smtp' but SMTP_HOST or SMTP_FROM is not set.")
         if self.OTP_FIXED_CODE:
             problems.append("OTP_FIXED_CODE is set: every code would be the same one. Remove it (it is for development only).")

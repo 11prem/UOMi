@@ -129,9 +129,9 @@ def verify_otp(data: VerifyOTPRequest, db: Session = Depends(get_db)) -> VerifyO
 
 
 @router.post("/reset", response_model=ResetOut)
-def reset(data: ResetRequest, db: Session = Depends(get_db)) -> ResetOut:
+def reset(data: ResetRequest, background_tasks: BackgroundTasks, db: Session = Depends(get_db)) -> ResetOut:
     """Set new password -> then sign in again (Login Page, with `username` filled in)."""
-    username = auth_service.reset_password(db, data.reset_token, data.new_password)
+    username = auth_service.reset_password(db, data.reset_token, data.new_password, background_tasks)
     return ResetOut(message="Password updated. Please sign in.", username=username)
 
 
